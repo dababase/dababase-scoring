@@ -128,7 +128,7 @@ function Dashboard({ userEmail, onSignOut }) {
     supabase.rpc('admin_events').then(({ data, error: e }) => {
       if (e) { setError('Could not load events: ' + e.message); return; }
       setEvents(data || []);
-      // Only events in admin_event_scope come back; a stale code from the URL or
+      // Only events this admin has access to (admin_event_access) come back; a stale code from the URL or
       // localStorage that isn't one of them falls back to the first allowed one.
       if (data && data.length && !data.some((ev) => ev.event_code.toLowerCase() === (code || '').toLowerCase())) {
         setCode(data[0].event_code);
@@ -172,7 +172,7 @@ function Dashboard({ userEmail, onSignOut }) {
       </div>
 
       {ev && tab === 'progress' && <Progress code={ev.event_code} key={'p' + ev.event_code} />}
-      {ev && tab === 'results' && <Results code={ev.event_code} key={'r' + ev.event_code} />}
+      {ev && tab === 'results' && <Results code={ev.event_code} method={ev.scoring_method} key={'r' + ev.event_code} />}
       {ev && tab === 'reveal' && <Reveal code={ev.event_code} key={'v' + ev.event_code} />}
     </div>
   );
@@ -279,15 +279,19 @@ function downloadCsv(filename, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// Rows arrive ordered by rank points (lowest wins), then average score.
-// Shared ranks (1, 2, 2, 4) only when BOTH are equal — the average is the
-// tie-breaker. Compared at fixed decimals so float noise can't split a tie.
-function rankRows(rows) {
+// Rank-points events: rows arrive ordered by rank points (lowest wins), then
+// average score; shared ranks (1, 2, 2, 4) only when BOTH are equal.
+// Average events (byAvg): highest plain average wins; equal averages share.
+// Compared at fixed decimals so float noise can't split a tie.
+function rankRows(rows, byAvg) {
   let prev = null; let prevRank = 0; let n = 0;
-  const out = rows.map((r) => {
-    if (r.rank_points == null) return { ...r, rank: null };
+  const ordered = byAvg
+    ? [...rows].sort((a, b) => (a.score == null) - (b.score == null) || Number(b.score) - Number(a.score) || a.entry_number - b.entry_number)
+    : rows;
+  const out = ordered.map((r) => {
+    if ((byAvg ? r.score : r.rank_points) == null) return { ...r, rank: null };
     n++;
-    const s = Number(r.rank_points).toFixed(2) + '|' + Number(r.score).toFixed(3);
+    const s = byAvg ? Number(r.score).toFixed(3) : Number(r.rank_points).toFixed(2) + '|' + Number(r.score).toFixed(3);
     const rank = s === prev ? prevRank : n;
     prev = s; prevRank = rank;
     return { ...r, rank };
@@ -297,7 +301,10 @@ function rankRows(rows) {
   return out.map((r) => ({ ...r, tied: r.rank != null && counts[r.rank] > 1 }));
 }
 
-function Results({ code }) {
+function Results({ code, method }) {
+  // Only events set to rank_points place by rank points; the rest (e.g. Hash
+  // Masters, category_average) place by the plain average across judges.
+  const byAvg = method !== 'rank_points';
   const { data, error, loadedAt, now, reload } = useLive(async () => {
     const [res, raw] = await Promise.all([
       supabase.rpc('admin_results', { p_event_code: code }),
@@ -400,7 +407,7 @@ function Results({ code }) {
     tracks.forEach((t) => {
       const cats = catList(t);
       rows.push(['track', 'rank', 'tied', 'entry', ...(showReveal ? ['strain', 'brand'] : []), 'rank_points', 'judges_ranked', 'avg_score', ...cats, 'judges', 'min_judge', 'max_judge', 'spread']);
-      rankRows(results.filter((r) => r.track_name === t)).forEach((r) => {
+      rankRows(results.filter((r) => r.track_name === t), byAvg).forEach((r) => {
         const rv = reveal && reveal[r.entry_id];
         rows.push([t, r.rank, r.tied ? 'yes' : '', r.entry_number, ...(showReveal ? [rv && rv.strain, rv && rv.brand] : []),
           r.rank_points, r.ranked_judges, r.score, ...cats.map((c) => { const v = catVal(t, r.entry_number, c); return v == null ? '' : v.toFixed(3); }),
@@ -425,7 +432,7 @@ function Results({ code }) {
       </div>
       {incomplete.length > 0 && (
         <div className="admin-callout">
-          <b>{incomplete.length} judge{incomplete.length === 1 ? '' : 's'} incomplete or not submitted — left out of rank points</b>
+          <b>{incomplete.length} judge{incomplete.length === 1 ? '' : 's'} incomplete or not submitted — left out of {byAvg ? 'the results' : 'rank points'}</b>
           <ul>
             {incomplete.map((j, i) => (
               <li key={i}>{j.judge || '(no name)'}: {j.n}/{totalCells[j.track] || '?'} scores{j.submitted ? ', submitted' : ', not submitted'}</li>
@@ -434,7 +441,7 @@ function Results({ code }) {
           <span className="admin-sub">Their scores are in "Download every score" (submitted = no). Mark a judge Test on Progress to drop them from this list.</span>
         </div>
       )}
-      {stillTiedList.length > 0 && (
+      {!byAvg && stillTiedList.length > 0 && (
         <div className="admin-callout">
           <b>{stillTiedList.length} tie{stillTiedList.length === 1 ? '' : 's'} inside a judge's ranking that Experience couldn't break — check with the organizer</b>
           <ul>
@@ -444,7 +451,8 @@ function Results({ code }) {
           </ul>
         </div>
       )}
-      <p className="muted-note">Overall placing uses rank points: each judge ranks every entry by their own average across categories (highest = 1 point, lowest = {results.filter((r) => r.track_name === tracks[0]).length} points; if a judge gives entries the same average, their Experience score decides, and only if that matches too do they split the places), points are added up, and the lowest total wins. Only judges who scored every entry rank. Equal points are broken by Avg, the plain average across judges; only if both match do entries share a rank (marked =). Category columns are the plain average of counted judges' scores in that category. Spread is the standard deviation of judge averages; highlighted when more than 1.5× the event's median.</p>
+      {byAvg && <p className="muted-note">Overall placing uses the plain average: each entry's Avg is the average of every counted judge's scores across all categories, and the highest Avg wins. Entries with the same Avg (to 3 decimals) share a rank (marked =). Category columns are the plain average of counted judges' scores in that category. Spread is the standard deviation of judge averages; highlighted when more than 1.5× the event's median. Tick "Compare" to see how rank points would have placed them.</p>}
+      {!byAvg && <p className="muted-note">Overall placing uses rank points: each judge ranks every entry by their own average across categories (highest = 1 point, lowest = {results.filter((r) => r.track_name === tracks[0]).length} points; if a judge gives entries the same average, their Experience score decides, and only if that matches too do they split the places), points are added up, and the lowest total wins. Only judges who scored every entry rank. Equal points are broken by Avg, the plain average across judges; only if both match do entries share a rank (marked =). Category columns are the plain average of counted judges' scores in that category. Spread is the standard deviation of judge averages; highlighted when more than 1.5× the event's median.</p>}
       {error && <div className="err">Refresh failed: {error}</div>}
       {compare && tracks.map((t) => {
         const withRank = rankRows(results.filter((r) => r.track_name === t));
@@ -487,8 +495,8 @@ function Results({ code }) {
       })}
       {tracks.map((t) => {
         const cats = catList(t);
-        const rows = rankRows(results.filter((r) => r.track_name === t));
-        const cols = 7 + cats.length + (showReveal ? 1 : 0);
+        const rows = rankRows(results.filter((r) => r.track_name === t), byAvg);
+        const cols = (byAvg ? 6 : 7) + cats.length + (showReveal ? 1 : 0);
         const maxRanked = Math.max(0, ...rows.map((r) => Number(r.ranked_judges)));
         return (
           <Fragment key={t}>
@@ -496,12 +504,12 @@ function Results({ code }) {
             <div className="admin-table-wrap">
               <table className="admin-table">
                 <thead>
-                  <tr><th>#</th><th>Entry</th>{showReveal && <th>Strain</th>}<th>Rank pts</th><th>Avg</th>{cats.map((c) => <th key={c}>{c}</th>)}<th>Judges</th><th>Range</th><th>Spread</th></tr>
+                  <tr><th>#</th><th>Entry</th>{showReveal && <th>Strain</th>}{!byAvg && <th>Rank pts</th>}<th>Avg</th>{cats.map((c) => <th key={c}>{c}</th>)}<th>Judges</th><th>Range</th><th>Spread</th></tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => {
                     const scored = r.score != null;
-                    const ranked = r.rank_points != null;
+                    const ranked = byAvg ? scored : r.rank_points != null;
                     const hot = medSd != null && r.stddev != null && Number(r.stddev) > 1.5 * medSd;
                     const rv = reveal && reveal[r.entry_id];
                     const isOpen = open === r.entry_id;
@@ -511,8 +519,8 @@ function Results({ code }) {
                           <td className="admin-rank">{ranked ? (r.tied ? `=${r.rank}` : r.rank) : '—'}</td>
                           <td>Entry #{r.entry_number}</td>
                           {showReveal && <td>{rv && (rv.strain || rv.brand) ? <>{rv.strain || '—'}<div className="admin-sub">{rv.brand}</div></> : <span className="admin-sub">not mapped</span>}</td>}
-                          <td className="admin-score">{ranked ? Number(r.rank_points).toString() : '—'}{ranked && Number(r.ranked_judges) < maxRanked && <div className="admin-sub admin-warn">{r.ranked_judges} judges</div>}</td>
-                          <td>{scored ? Number(r.score).toFixed(2) : '—'}</td>
+                          {!byAvg && <td className="admin-score">{ranked ? Number(r.rank_points).toString() : '—'}{ranked && Number(r.ranked_judges) < maxRanked && <div className="admin-sub admin-warn">{r.ranked_judges} judges</div>}</td>}
+                          <td className={byAvg ? 'admin-score' : ''}>{scored ? Number(r.score).toFixed(2) : '—'}</td>
                           {cats.map((c) => { const v = catVal(t, r.entry_number, c); return <td key={c}>{v == null ? '—' : v.toFixed(1)}</td>; })}
                           <td className={Number(r.judge_count) < maxJudges ? 'admin-warn' : ''}>{r.judge_count}</td>
                           <td>{scored ? `${r.min_judge}–${r.max_judge}` : '—'}</td>
@@ -522,7 +530,7 @@ function Results({ code }) {
                           <tr className="admin-detail">
                             <td colSpan={cols}>
                               {r.judge_scores.length ? r.judge_scores.map((j, i) => (
-                                <span key={i} className="admin-chip">{j.judge}: <b>{j.avg}</b>{j.pts != null && <> · {Number(j.pts)} pt{Number(j.pts) === 1 ? '' : 's'}</>}{j.tie === 'experience' && <> · <i>tie broken by Experience ({j.exp})</i></>}{j.tie === 'still_tied' && <> · <b className="admin-warn">still tied (Experience {j.exp})</b></>}</span>
+                                <span key={i} className="admin-chip">{j.judge}: <b>{j.avg}</b>{!byAvg && j.pts != null && <> · {Number(j.pts)} pt{Number(j.pts) === 1 ? '' : 's'}</>}{!byAvg && j.tie === 'experience' && <> · <i>tie broken by Experience ({j.exp})</i></>}{!byAvg && j.tie === 'still_tied' && <> · <b className="admin-warn">still tied (Experience {j.exp})</b></>}</span>
                               )) : <span className="admin-sub">No submitted scores yet.</span>}
                             </td>
                           </tr>
@@ -536,7 +544,7 @@ function Results({ code }) {
           </Fragment>
         );
       })}
-      <p className="muted-note">Tap a row to see each judge's average and rank points for that entry.</p>
+      <p className="muted-note">Tap a row to see each judge's average{byAvg ? '' : ' and rank points'} for that entry.</p>
     </>
   );
 }
