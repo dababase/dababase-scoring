@@ -130,3 +130,7 @@ textarea.admin-paste{min-height:120px;font-family:'Space Mono',monospace;font-si
 .entry-row-avg.tied{color:#ff6b6b;background:#3a1010}
 .entry-row-pos.tied{color:#ff6b6b}
 .tie-note{color:#ff6b6b;background:#ff6b6b14;border:1px solid #ff6b6b55;border-radius:10px;padding:8px 12px;font-size:13px;margin:0 0 10px}
+/* Partly scored entry (some categories still blank): blue edge + blue count,
+   kept apart from amber (the accent) and red (ties). */
+.entry-row.partial{border-color:#3b82f6;box-shadow:inset 4px 0 0 #3b82f6}
+.entry-row.partial .entry-row-progress{color:#cfe1ff;background:#1d3a6b;border-radius:6px;padding:3px 8px;font-weight:700}

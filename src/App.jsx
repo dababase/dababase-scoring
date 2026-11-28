@@ -749,12 +749,12 @@ export default function App() {
             const { avg, scoredCount } = entryStats(en.id, categories, scores);
             const avgMax = categories.length ? categories.reduce((s, c) => s + (c.max_points || 0), 0) / categories.length : 0;
             return (
-              <li className="entry-row" key={en.id} onClick={() => setOpenEntry(en.id)}>
+              <li className={'entry-row' + (scoredCount > 0 && scoredCount < categories.length ? ' partial' : '')} key={en.id} onClick={() => setOpenEntry(en.id)}>
                 {sortOrder === 'rank' && (ties.tied[en.id]
                   ? <span className="entry-row-pos tied">={rankLabel(ties.tied[en.id])}</span>
                   : <span className="entry-row-pos">{rankLabel(idx + 1)}</span>)}
                 <span className="entry-row-num">Entry #{en.entry_number}</span>
-                <span className="entry-row-progress">{scoredCount}/{categories.length}</span>
+                <span className="entry-row-progress" title={scoredCount > 0 && scoredCount < categories.length ? 'Not finished: some categories still need a score' : undefined}>{scoredCount}/{categories.length}</span>
                 <span className={'entry-row-avg' + (ties.tied[en.id] ? ' tied' : '')}>{scoredCount ? avg.toFixed(1) + '/' + avgMax : '—'}</span>
               </li>
             );
