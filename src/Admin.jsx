@@ -158,7 +158,13 @@ function Dashboard({ userEmail, onSignOut }) {
         <select id="admin-event" value={ev ? ev.event_code : ''} onChange={(e) => setCode(e.target.value)}>
           {!ev && <option value="">Loading…</option>}
           {events.map((e) => (
-            <option key={e.event_id} value={e.event_code}>{e.track_name || e.event_code} ({e.submitted_count}/{e.judge_count} submitted)</option>
+            <option key={e.event_id} value={e.event_code}>{
+              // Two events can share a track name (both Hash Masters rounds are
+              // "Hash"), so name the event too when the track name repeats.
+              events.filter((x) => x.track_name === e.track_name).length > 1
+                ? `${e.name || e.event_code} · ${e.track_name || ''}`
+                : (e.track_name || e.event_code)
+            } ({e.submitted_count}/{e.judge_count} submitted)</option>
           ))}
         </select>
         {ev && <span className="admin-status">Status: {ev.status}</span>}
