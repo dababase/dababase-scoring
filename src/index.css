@@ -134,3 +134,10 @@ textarea.admin-paste{min-height:120px;font-family:'Space Mono',monospace;font-si
    kept apart from amber (the accent) and red (ties). */
 .entry-row.partial{border-color:#3b82f6;box-shadow:inset 4px 0 0 #3b82f6}
 .entry-row.partial .entry-row-progress{color:#cfe1ff;background:#1d3a6b;border-radius:6px;padding:3px 8px;font-weight:700}
+/* Pop-ups on phones: size to the VISIBLE screen (dvh), not the full height
+   behind Safari's address bar, so the header and its close button never end
+   up off screen; keep clear of the notch; bigger, higher-contrast close. */
+.modal-overlay{padding-top:env(safe-area-inset-top)}
+.modal{max-height:85vh;max-height:85dvh}
+.guide-modal{max-height:92vh;max-height:88dvh}
+.close-btn{width:44px;height:44px;font-size:26px;background:#2b2b2b;border:1px solid #6a6a6a;color:#fff;flex-shrink:0}
